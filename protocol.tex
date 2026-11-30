@@ -826,6 +826,17 @@ pub enum Outcome {
         ranking: [ShipStanding; 6],
     },
 }
+\end{lstlisting}
+
+For \texttt{RoundCap} and \texttt{AllSunk}, \texttt{ranking} contains all six Ships,
+ordered by descending \texttt{full\_clues}, then ascending \texttt{ShipId}. The
+\texttt{full\_clues} count for a Ship that sank is captured as it sinks, before its
+Clues pass to its killer. 
+
+For \texttt{Declared}, the correctly declaring Ship is the
+winner and the declared cell is included.
+
+\begin{lstlisting}
 
 pub struct Report {
     pub to: BTreeSet<ShipId>,
