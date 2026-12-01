@@ -1107,8 +1107,6 @@ list for its \emph{messages}, and each item is open because it is a decision rat
 oversight:
 
 \begin{enumerate}
-    \item \textbf{The conflict order and every conflict outcome} (\fullref{proto:conflicts}). The
-      most important item on this list, and the one with the largest consequences.
     \item \textbf{The \texttt{Action} enumeration.} The \MD{} lists the actions and what they mean.
       \texttt{Move} is settled --- it carries the single neighbouring \texttt{Cell} to sail to ---
       but the rest is not: how an \island{} is named, and what an \island's answer to
@@ -1148,7 +1146,6 @@ oversight:
       two causes --- parameters refused outright, and rejection sampling that ran out of attempts
       --- and a harness that cannot tell them apart cannot say whether to fix the parameters or
       try another seed.
-    \item \textbf{Deadline behaviour} when a submission arrives in the same instant it expires.
     \item \textbf{Channel capacity}, and what the \admiralty{} does when a \ship's inbound channel
       is full.
 \end{enumerate}
@@ -1172,5 +1169,26 @@ The choices of the \WG{} that do not have a section of their own.
 Every component uses the channels of \texttt{crossbeam-channel}
 (\url{https://docs.rs/crossbeam-channel/}) and is written with threads. No asynchronous runtime
 is used.
+
+\subsection{Conflict order}
+\label{proto:conflictorder}
+
+Before sending the \texttt{Welcome} message to the \ships a single deterministic permutation on the \texttt{ShipId} is made to select the order of conflicts.
+
+After every round the permutation is cycled. eg. (not real functions)
+\begin{lstlisting}
+permutate(); // [3, 5, 0, 2, 1, 4]
+advance_round(); // [5, 0, 2, 1, 4, 3]
+advance_round(); // [0, 2, 1, 4, 3, 5]
+\end{lstlisting}
+
+Immediately after a correct \treasure declaration every \texttt{Action} processing stops and the game ends, declaring the winner.
+
+\subsection{Deadlines}
+\label{proto:deadlines}
+
+When a submission arrives the same instant it expires it is still valid and processed.
+
+If it arrives immediately after it is discarded.
 
 \end{document}
