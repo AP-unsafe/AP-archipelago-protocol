@@ -1215,9 +1215,10 @@ This section lists the choices the \WG{} must make for the game's rules and mess
     \item \textbf{The \island{} trait:} Decide which operations the trait exposes, how an island
       reports its clue availability and waiting time, and how the possible \texttt{AskClue}
       responses are represented.
-    \item \textbf{\texttt{Outcome}:} Decide the result's representation, the information disclosed
-      to each recipient, and how outcomes account for ships that sank before the game ended or a
-      game with nobody afloat.
+    \item \textbf{\texttt{Outcome}:} \texttt{Declared} records the winner and cell;
+      \texttt{RoundCap} and \texttt{AllSunk} rank all six \ships{} by full-strength \clues{}
+      (descending, then by ascending \ship{} identifier). Record a sunk \ship's count before its
+      \clues{} pass to its killer, along with its sinking round.
     \item \textbf{\texttt{GenError}:} Decide which generation failures must be distinguishable
       and what information each error carries.
     \item \textbf{Deadline behaviour:} Decide how to resolve a submission that arrives at the
