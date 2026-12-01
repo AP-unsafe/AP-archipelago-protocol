@@ -633,30 +633,24 @@ pub enum EndReason {
 }
 \end{lstlisting}
 
-\textbf{There is no variant for ``everybody sank''}, and adding one would be a mistake. The \MD{}
-ends the game when no \ship{} is left afloat, but by then all six have already been told
-\texttt{Sunk} at the moment they went down, and each receives exactly one \texttt{GameOver}. There
-is nobody left to deliver a seventh message to. That ending is visible to the \chart{}, through
-\texttt{outcome}, and to the \cartographer{} --- and to nobody else, because there is no longer
-anybody else.
+\textbf{There is no variant for ``everybody sank''}, and adding one would be a mistake. When all six
+\ship{}s sink, the game ends because each has already received \texttt{Sunk} upon elimination and
+exactly one \texttt{GameOver}, leaving nobody to receive a seventh message. That ending is visible
+only to the \chart{}, through \texttt{outcome}, and to the \cartographer{}.
 
-\texttt{deadline\_ms} is a duration and not a moment, so that a \ship{} never has to read a clock
-to know how long it has. It is measured by the \admiralty{} from the point of sending.
+\texttt{deadline\_ms} is a duration rather than a timestamp, measured by the \admiralty{} from the
+point of sending, so a \ship{} never needs to read a clock.
 
-\textbf{\texttt{GameOver} is what lets a \ship{} thread stop.} Without it a sunk \ship{} would
-simply stop receiving \texttt{RoundOpen} and would block for ever on an endpoint nobody will
-write to again --- which is the one failure this project spends a whole section forbidding. The
-\MD{} requires that a sunk \ship{} be told its game is over; this is the message that tells it.
-Every \ship{} receives exactly one, and receives nothing afterwards.
+\textbf{\texttt{GameOver} is what lets a \ship{} thread stop.} Without it, a sunk \ship{} would
+stop receiving \texttt{RoundOpen} and block forever on an inactive endpoint. Every \ship{} receives
+exactly one \texttt{GameOver} and nothing afterwards.
 
-A \ship{} that is told \texttt{Sunk} is out while the game runs on. It should drop its endpoints
-and return; it must not keep submitting, and anything it does send is discarded.
+A \ship{} notified with \texttt{Sunk} is out while the game runs on: it must drop its endpoints,
+return, and stop submitting (any further messages it sends are discarded).
 
-\texttt{TurnToken} is issued with the round and consumed by the submission. A \ship{} built around
-it cannot express the idea of acting out of turn: there is nothing to pass. Note what this does and
-does not achieve --- it keeps honest code correct, and it stops nothing at all in a \ship{} that
-simply stores an old token and sends it again, which is why the \admiralty{} checks the round
-number as well.
+\texttt{TurnToken} is issued with each round and consumed upon submission, preventing honest code
+from acting out of turn. Because it cannot stop a \ship{} from storing and replaying an old token,
+the \admiralty{} also validates the round number.
 
 The \texttt{action} a \texttt{Submit} carries is one of the actions the \MD{} lists:
 
@@ -678,126 +672,143 @@ pub enum Action {
 
 \subsection{The order of business}
 
-For each round the \admiralty:
+In Simultaneous mode, each round follows six steps carried out by the \admiralty{}:
 
 \begin{enumerate}
-    \item sends \texttt{RoundOpen} to every \ship{} still afloat, each with its
-      own \texttt{ShipView} obtained from the \chart;
-    \item collects submissions until the deadline;
-    \item for each submission, in the standardised order (\fullref{proto:conflicts}), asks the
-      \chart{} to validate and then \emph{immediately} to apply, answering a refusal with
-      \texttt{Rejected};
-    \item calls \texttt{advance\_round}, the \chart's end-of-round step;
-    \item sends every \ship{} a \texttt{RoundResult} carrying its own view and its own inbox;
-    \item sends the \cartographer{} the complete state.
+    \item send \texttt{RoundOpen} to every afloat \ship{} with its own \texttt{ShipView} from the \chart{};
+    \item collect submissions until the deadline;
+    \item for each submission, in the standardised order, ask the \chart{} to validate and
+      \emph{immediately} apply it, replying \texttt{Rejected} on refusal;
+    \item call \texttt{advance\_round} (the \chart{}'s end-of-round step);
+    \item send every \ship{} a \texttt{RoundResult} with its own view and inbox;
+    \item send the complete state to the \cartographer{}.
 \end{enumerate}
 
-That is the order in Simultaneous mode.
+Validation and application in step 3 must be strictly adjacent. Because \texttt{ValidatedAction}
+carries no round or state version, the type system cannot stop an \admiralty{} from batch-validating
+all six submissions before applying them --- which could place two \ships{} in the same cell, since
+the second move would be checked against a stale state before the first moved. Legality is judged at
+application time, so nothing may come between validate and apply.
 
-Step 3 says \emph{immediately} for a reason. A \texttt{ValidatedAction} carries no round and no
-state version, so nothing in the type system stops an \admiralty{} from validating all six
-submissions and then applying all six --- and that \admiralty{} will put two \ships{} in one cell,
-because the second move was judged against a sea the first had not yet moved in. The \MD{} judges
-legality at the moment an action is applied; validate and apply must therefore be adjacent, with
-nothing in between.
-
-A \ship{} that has not answered by the deadline is recorded as having played \texttt{Hold}. It is
-never removed from the game for being slow. A thread that thinks too hard, blocks, or dies must not
-be able to stop the game for everybody else.
+Any \ship{} that misses the deadline is recorded as playing \texttt{Hold} and is never removed for
+being slow: a sluggish, blocked, or dead thread must never halt the game for everyone else.
 
 \subsection{Two modes, one \ship}
 \label{proto:modes}
 
-The \admiralty{} runs in one of two modes:
+The \admiralty{} operates in one of two \texttt{TurnMode}s:
 
 \begin{lstlisting}
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum TurnMode { Sequential, Simultaneous }
 \end{lstlisting}
 
-In \textbf{Sequential} the round is opened for one \ship. In \textbf{Simultaneous} it is opened
-for all of them.
+In \textbf{Sequential}, a round opens for one \ship{}; in \textbf{Simultaneous}, it opens for all
+of them. \textbf{No message sent to a \ship{} may name the mode}, because scheduling belongs solely
+to the \admiralty{}. Only the \cartographer{} is informed so it can accurately display what it is
+rendering.
 
-\textbf{No message a \ship{} receives names the mode, and none may be added that does.} The mode is
-a scheduling decision belonging to the \admiralty. The
-\cartographer{} is told, because it draws the game and must be able to say what it is looking at.
-
-This works because \texttt{RoundOpen} does not say ``it is your turn''. It says: round $R$ is open,
-here is what you can see, answer within this long. Whether one \ship{} received that message or
-all six did is not visible to any of them. The \ship{} code is identical.
-
-Four rules keep it that way. Each is load-bearing; drop any one and the modes stop being
-interchangeable:
+This transparency works because \texttt{RoundOpen} never means ``it is your turn'' --- it only
+states that round $R$ is open, provides the \ship{}'s view, and sets a deadline. Whether one or all
+six \ships{} received it is invisible, keeping \ship{} code identical across modes. Four
+load-bearing rules preserve this interchangeability (dropping any breaks it):
 
 \begin{itemize}
-    \item no message a \ship{} can receive carries the mode, and none may be added that does;
-    \item \texttt{RoundOpen} carries the round number and a deadline, and never implies
-      exclusivity;
-    \item every \texttt{Submit} names its round, and a submission naming a closed round is
-      discarded;
-    \item results are per-\ship{} and keyed by round, so a \ship{} can always tell which round it is
-      being told about.
+    \item no message a \ship{} receives carries the mode, and none may be added;
+    \item \texttt{RoundOpen} carries the round number and deadline without implying exclusivity;
+    \item every \texttt{Submit} names its round, and submissions for closed rounds are discarded;
+    \item results are per-\ship{} and keyed by round, so a \ship{} always knows which round they
+      belong to.
 \end{itemize}
 
-The \MD{} is careful about how far this goes, and so should you be. The modes are not
-statistically identical --- a \ship{} in Sequential is never refused a cell a rival took in the
-same round --- so a \ship{} that collected its rejections could form an opinion. The requirement
-is that nothing tells it and that no \ship{} acts on a guess. Do not design a message that would
-make the guess unnecessary.
-
-Sequential exists because it is reproducible and easy to follow: it is the mode for testing and for
-examinations. Simultaneous exists because a round takes the same time however many \ships have
-stalled, which is what a game of six thinking players needs.
+The two modes are not statistically identical (in Sequential, a \ship{} is never refused a cell
+taken by a rival in the same round), so a \ship{} logging rejections could infer the mode. The
+requirement is therefore that nothing reveals it, no \ship{} acts on a guess, and no message is
+designed to expose it. Finally, Sequential exists for reproducibility and clarity (testing and
+examinations), whereas Simultaneous keeps round duration bounded regardless of how many \ships{}
+stall (essential for six thinking players).
 
 \subsection{Conflicts}
 \label{proto:conflicts}
 
-Simultaneous rounds allow what Sequential cannot: two \ships claiming the last berth, or firing on
-each other at once.
+Simultaneous rounds allow actions that Sequential rounds do not, such as two \ships competing for
+the last berth or attacking each other at the same time.
 
 \textbf{The \WG{} must standardise a total, deterministic order over the submissions of a round,
-and the outcome of every class of conflict.} It is not enough for the order to be deterministic
-within one implementation: it must be the same order in every implementation, or the same
-submissions will produce different games and neither replay nor any comparison between
-implementations will mean anything. The same order also fixes the sequence in which Sequential
-asks (\cref{proto:modes}), so this one decision governs both modes.
+and the outcome of every class of conflict.} All implementations must use the same order, or the
+same submissions will produce different games, making replays and comparisons meaningless. This order
+also determines the sequence of Sequential actions (\cref{proto:modes}), so it applies to both
+modes.
 
-The order must be a function of information every implementation has. Arrival order is not: it
-depends on which thread the operating system happened to wake first, which is precisely the
-nondeterminism this project forbids. Plausible bases are the \ship{} identifier, or a permutation
-derived from the seed and the round number --- the latter being fairer, since it does not advantage
-a low identifier for the whole game.
+The order must use only information every implementation has. Arrival order is excluded because it
+depends on which thread the operating system wakes first, so it is not deterministic. Possible bases
+are the \ship{} identifier or, more fairly, a permutation derived from the seed and round number,
+which does not always favour low identifiers.
 
-Conflicts the \WG{} must give an answer for, at least:
+The \WG{} must resolve at least these conflicts:
 
 \begin{itemize}
-    \item two \ships moving into the same cell, which only one may have: cells are exclusive;
-    \item a \ship{} moving into the cell another \ship{} is leaving in the same round, which
-      succeeds or fails purely according to which of the two is applied first;
+    \item two \ships moving into the same cell, which only one may occupy;
+    \item a \ship{} moves into a cell another \ship{} is leaving, and the result depends on which
+      action happens first;
     \item more \ships mooring than there are berths;
-    \item two \ships bombarding each other, when the first shot would sink the second: does the
-      second shot happen;
-    \item two \ships landing a killing blow on the same target, which decides who inherits the
-      victim's \clues{};
-    \item a \ship{} moving out of a cell that another \ship{} is firing into.
+    \item two \ships bombarding each other: if the first shot would sink the second,
+      does the second shot happen?
+    \item two \ships landing a killing blow on the same target: who inherits the victim's \clues{}?
+    \item a \ship{} leaving a cell that another is firing into.
 \end{itemize}
 
-Declarations are not on that list, and it is worth knowing why: \texttt{Declare} names the \ship's
-own cell and cells are exclusive, so two \ships can never both be right in the same round.
+Declarations are not listed: \texttt{Declare} names the \ship's own cell and cells are exclusive, so
+two \ships can never both be right in the same round.
 
-The killing blow deserves a moment. Two \ships have hunted the same rival for forty rounds and both
-fire the shot that sinks it in the same round; only one of them inherits everything that \ship{}
-knew. Which one is decided entirely by the conflict rule. It is the most consequential sentence the
-\WG{} will write, and it will be written in a meeting about tie-breaking.
+The killing blow is crucial: if two \ships{} that hunted a rival for forty rounds sink it in the same round,
+the conflict rule alone decides who inherits all the victim knew. That rule is the most
+consequential sentence the \WG{} will write, in a meeting about tie-breaking.
 
 \newpage
 \section{The \chart's interface}
 \label{proto:chartapi}
 
-The \chart{} owns no channel and sends nothing. The \admiralty{} \emph{calls} it, synchronously,
-and this is the only interface between the two --- which makes it as much a part of what two
-groups must agree on as any message, and the reason it is in this document rather than hidden
-inside whoever wrote the \chart.
+The \chart{} owns no channel and sends nothing: the \admiralty{} \emph{calls} it synchronously.
+This is the only interface between the two, so it must be agreed on like any message, which is
+why it is in this document.
+
+\begin{lstlisting}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct ShipStanding {
+    pub ship: ShipId,
+    pub full_clues: u8,
+    /// None if still afloat at game end; Some(r) if sunk on round r.
+    pub sunk_round: Option<Round>,
+}
+
+#[non_exhaustive]
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Outcome {
+    /// A Ship declared the Treasure's cell correctly.
+    Declared {
+        winner: ShipId,
+        treasure: Cell,
+    },
+    /// The round limit was reached without a correct declaration.
+    RoundCap {
+        ranking: [ShipStanding; 6],
+    },
+    /// Every Ship sank before a correct declaration or the round cap.
+    AllSunk {
+        ranking: [ShipStanding; 6],
+    },
+}
+\end{lstlisting}
+
+For \texttt{RoundCap} and \texttt{AllSunk}, \texttt{ranking} contains all six Ships,
+ordered by descending \texttt{full\_clues}, then ascending \texttt{ShipId}. The
+\texttt{full\_clues} count for a Ship that sank is captured as it sinks, before its
+Clues pass to its killer. 
+
+For \texttt{Declared}, the correctly declaring Ship is the
+winner and the declared cell is included.
 
 \begin{lstlisting}
 // Rely on `thiserror' crate
@@ -831,74 +842,76 @@ pub enum GenError {
     /// Fails step 9
     #[error("The Clues do not narrow the sea down to a single cell.")]
     Unsolvable,
+
+pub struct Report {
+    pub to: BTreeSet<ShipId>,
+    pub event: Event,
 }
 
 pub trait Chart: Sized {
+    type ValidatedAction: Debug;
+
     fn generate(seed: Seed, params: &Params) -> Result<Self, GenError>;
 
     /// Decide whether an action is legal. The only way to obtain a ValidatedAction.
     fn validate(&self, ship: ShipId, action: &Action)
-        -> Result<ValidatedAction, Rejection>;
+        -> Result<Self::ValidatedAction, Rejection>;
 
     /// Apply an already validated action. Cannot fail.
-    fn apply(&mut self, action: ValidatedAction) -> Vec<Event>;
+    fn apply(&mut self, action: Self::ValidatedAction) -> Vec<Report>;
 
     /// End of round: the round number advances and the Islands take their turn.
-    fn advance_round(&mut self) -> Vec<Event>;
+    fn advance_round(&mut self) -> Vec<Report>;
 
     /// What a Ship is permitted to see.
-    fn view_for(&self, ship: ShipId) -> ShipView;
+    fn view_for(&self, ship: ShipId) -> Option<ShipView>;
 
     /// What a spectator sees: everything.
     fn spectator_view(&self) -> SpectatorView;
 
     fn outcome(&self) -> Option<Outcome>;
+
+    fn params(&self) -> Params;
+    fn map(&self) -> &impl Map;
+    fn weather_seed(&self) -> Seed;
+    fn round(&self) -> Round;
 }
 \end{lstlisting}
 
 \subsection{Why validate and apply are two functions}
 
-\texttt{ValidatedAction} has no public constructor: it cannot be built outside the \chart's own
-crate, and \texttt{validate} is the only thing that returns one. \texttt{apply} accepts nothing
-else. It is therefore not merely discouraged but \emph{impossible} to apply an unchecked action to
-the game state, and the compiler enforces it rather than a code review.
+\texttt{ValidatedAction} has no public constructor: only \texttt{validate} returns one, and
+\texttt{apply} accepts nothing else. Applying an unchecked action is therefore \emph{impossible},
+enforced by the compiler rather than by code review. A type that callers cannot construct is how
+an invariant is made unforgeable in Rust: it lives in the one function that mints the value, and
+everything downstream may assume it.
 
-This is worth copying elsewhere in your own code. A type whose values a caller cannot construct is
-how you make an invariant unforgeable in Rust: the invariant lives in the one function that mints
-the value, and everything downstream may simply assume it.
+\texttt{apply} cannot fail, as its signature says: if you want to return an error from it, the
+check belongs in \texttt{validate}.
 
-\texttt{apply} cannot fail, and its signature says so. Everything that might have gone wrong was
-decided by \texttt{validate}. If you find yourself wanting to return an error from \texttt{apply},
-the check belongs in \texttt{validate}.
-
-\textbf{Note the one thing the type does not buy you.} A \texttt{ValidatedAction} says the action
-was legal when it was minted; it does not say it is legal now, because it carries no round and no
-state version. Hold one across another \texttt{apply} and it may have gone stale --- the cell it
-names may have filled, its target may have sunk. The \MD{} judges legality at the moment of
-application, so \texttt{validate} and \texttt{apply} must be adjacent calls with nothing between
-them (\cref{proto:rounds}). The type stops you applying an \emph{unchecked} action. Keeping the
-check fresh is the \admiralty's job.
+\textbf{What the type does not guarantee.} A \texttt{ValidatedAction} carries no round or state
+version: it was legal when minted, but held across another \texttt{apply} it may go stale (its
+cell filled, its target sunk). Legality is judged at application time, so \texttt{validate} and
+\texttt{apply} must be adjacent calls (\cref{proto:rounds}). The type prevents applying an
+\emph{unchecked} action; keeping the check fresh is the \admiralty's job.
 
 \subsection{What the \admiralty{} may rely on}
 
 \begin{itemize}
-    \item \texttt{validate} never mutates, so a rejected action leaves the state untouched and the
-      \admiralty{} may call it speculatively;
-    \item \texttt{apply} returns the \texttt{Event}s its action produced, and those events are the
-      only record of what happened;
-    \item \texttt{advance\_round} does three things in this fixed order: increment the round
-      number, so the wind takes its new value; give every \island{} its turn, in ascending order
-      of identifier, so that a \ship{} moored and waiting has waited one round more; determine
-      whether the game has ended --- because somebody declared correctly, because the round cap
-      was reached, or because no \ship{} is left afloat. The order is fixed and the traversal is
-      sorted because both affect the outcome and both must be identical in every implementation;
-    \item \texttt{view\_for} is pure and may be called as often as the \admiralty{} likes;
-    \item there is no sinking step. A \ship{} sinks inside the \texttt{apply} that empties its
+    \item \texttt{validate} never mutates and may be called speculatively: a rejected action leaves
+      the state untouched;
+    \item the \texttt{Event}s returned by \texttt{apply} are the only record of what happened;
+    \item \texttt{advance\_round}, in this fixed order: increments the round (the wind changes),
+      gives every \island{} its turn in ascending identifier order (a moored \ship{} has waited one
+      round more), then checks whether the game has ended (correct declaration, round cap, or no
+      \ship{} afloat). Order and traversal are fixed because both affect the outcome and must be
+      identical in every implementation;
+    \item \texttt{view\_for} is pure and may be called at will;
+    \item there is no sinking step: a \ship{} sinks inside the \texttt{apply} that empties its
       hull, never at the end of a round (see the \MD).
 \end{itemize}
 
-Everything the \chart{} does with these calls --- how a world is generated, what makes an action
-legal, what a view may contain --- is in the \MD{} with the rest of the rules.
+Generation, legality and view contents are specified in the \MD.
 
 \newpage
 \section{Messages between \ships}
@@ -998,7 +1011,7 @@ and not advice.
 
 \subsection{Watching}
 
-The \cartographer{} receives the complete state, unfiltered, every round:
+Every round, the \cartographer{} receives the complete, unfiltered state:
 
 \begin{lstlisting}
 AdmiraltyToCartographer::State {
@@ -1010,11 +1023,11 @@ AdmiraltyToCartographer::State {
 }
 \end{lstlisting}
 
-\texttt{SpectatorView} is its own type and is not \texttt{ShipView} with the filtering disabled.
-The whole point is that the complete state is not expressible in anything a \ship{} can receive.
+\texttt{SpectatorView} is a separate type, not \texttt{ShipView} with filtering disabled, because a
+\ship{} cannot receive the complete game state.
 
-Relayed messages are visible to the \cartographer, since somebody has to be able to see what was
-said when the game is over and two groups disagree about what happened.
+The \cartographer{} can also see all relayed messages, allowing groups to review what was said if
+they disagree after the game.
 
 \subsection{Controlling}
 
@@ -1031,24 +1044,23 @@ CartographerToAdmiralty::
     Dump,                                  // full state, out of band
 \end{lstlisting}
 
-\texttt{Step} with \texttt{Pause} is what makes a game examinable: a round at a time, with time to
-ask why a \ship{} chose what it chose.
+Combining \texttt{Step} with \texttt{Pause} makes a game examinable one round at a time to inspect
+why a \ship{} chose its action.
 
-\texttt{SetDeadline} changes the deadline for the rounds that follow. Note that it leaves the
-\texttt{round\_deadline\_ms} every \ship{} was handed in \texttt{Welcome} out of date, which is
-why the authoritative figure is the \texttt{deadline\_ms} in \texttt{RoundOpen}: that one arrives
-every round and is always current. A \ship{} that budgets its thinking from \texttt{Params} rather
-than from the round it is answering will be timed out by a \cartographer{} tightening the screw
-during a demonstration.
+\texttt{SetDeadline} changes the deadline for future rounds but does not update the
+\texttt{round\_deadline\_ms} each \ship{} received in \texttt{Welcome}. The authoritative deadline
+is the \texttt{deadline\_ms} in \texttt{RoundOpen}, which is sent every round and always
+up to date. \ships{} must use this value rather than the one in \texttt{Params}, or they risk
+timing out if the \cartographer{} shortens the deadline during a demonstration.
 
-\textbf{These commands are privileged, and the four message sets are what enforces it.} They live
-only in \texttt{CartographerToAdmiralty}. A \ship{} is handed its own pair of endpoints
-and cannot acquire others (\cref{proto:connect}), so there is no way for a competitor to express
-\texttt{Pause} or \texttt{ExpireTurn} at all --- it is a compile error, not a check the
-\admiralty{} has to remember to write. This is the one place the project needs authorisation, and
-it is worth seeing that it was obtained by choosing the types rather than by adding a rule.
+\textbf{These commands are privileged by design.} They exist only in
+\texttt{CartographerToAdmiralty}, and each \ship{} receives only its own pair of endpoints (see
+\cref{proto:connect}). A \ship{} cannot send commands like \texttt{Pause} or \texttt{ExpireTurn}
+because attempting to do so results in a compile error. No runtime permission checks are needed.\\
+This is the only place where the project requires authorisation, and it is enforced by the type
+system rather than relying on the \admiralty{} to remember to check permissions.
 
-The \cartographer{} is optional. A game with nobody watching runs perfectly well.
+The \cartographer{} is optional. The game works perfectly well without one.
 
 \newpage
 \section{Errors and hostile input}
@@ -1056,13 +1068,13 @@ The \cartographer{} is optional. A game with nobody watching runs perfectly well
 
 \subsection{Rejections}
 
-A submission the \chart{} refuses is answered, not ignored:
+A submission the \chart{} refuses is answered:
 
 \begin{lstlisting}
 AdmiraltyToShip::Rejected { round: Round, reason: Rejection }
 \end{lstlisting}
 
-\texttt{Rejection} is an enumeration, not a string. Sketch, to be completed by the \WG:
+\texttt{Rejection} is an enumeration. The \WG must complete it:
 
 \begin{lstlisting}
 #[non_exhaustive]
@@ -1083,30 +1095,23 @@ pub enum Rejection {
 when it plays \texttt{Moor}, and refusing to answer when it plays \texttt{AskClue}. One variant
 for one idea.
 
-Whoever wrote the \ship{} cannot ask you what went wrong, and will be debugging late at night
-against an \admiralty{} written by somebody they have never met. A reason they can match on is
-worth a great deal more than a sentence they have to read.
+A machine-matchable reason for \texttt{Rejection} is far more useful than a sentence to read.
+\ship{} and \admiralty{} are written by different authors and this could prevent errors. 
 
 A rejected action leaves the state untouched, and the round proceeds as though the \ship{} had
-played \texttt{Hold}. The \ship{} is not removed from the game for submitting nonsense, however
-much of it it submits.
+played \texttt{Hold}. The \ship{} is not removed from the game for submitting nonsense.
 
 \subsection{Hostile input}
 
-Every value arriving at the \admiralty{} was written by a competitor.
+Every value arriving at the \admiralty{} was written by a competitor. Typed Rust messages prevent
+truncated structs and false length prefixes, but not invalid values.
+%Values like \texttt{Cell} outside the sea, an unknown \texttt{ShipId}, an action for an old round, an outbox with a hundred thousand letters, or a heap-sized \texttt{String}.
 
-That the messages are typed Rust values rather than bytes removes one class of problem and none of
-the others. Nobody can hand you a truncated struct or a length prefix that lies. Everybody can hand
-you a \texttt{Cell} outside the sea, a \texttt{ShipId} that names nobody, an action for a round
-that ended an hour ago, an outbox with a hundred thousand letters in it, or a \texttt{String} the
-size of the heap.
+\textbf{The \admiralty{} must not panic, abort or exit on any message, however absurd.} Validate
+every value before use, including values that appear impossible. Some invalid messages will be
+deliberate.
 
-\textbf{The \admiralty{} must not panic, abort or exit on any message, however absurd.} Somebody
-will send each of the above, some of them on purpose. Treat every value crossing a channel as an
-assertion by an adversary and check it before use --- including the ones that ``obviously'' cannot
-be wrong.
-
-A misbehaving \ship{} may be silenced. The game may not stop.
+A misbehaving \ship{} may be silenced, a bad behaviour of it must never stop the game.
 
 \newpage
 \section{Logging}
@@ -1114,17 +1119,15 @@ A misbehaving \ship{} may be silenced. The game may not stop.
 
 Every component logs the messages it sends and receives, through \texttt{log} or \texttt{tracing}
 (\url{https://docs.rs/log/latest/log/}, \url{https://docs.rs/tracing/latest/tracing/}). The \WG{}
-standardises the format and the event targets, so that logs from components written by different
-groups can be read side by side. That is the entire value of standardising it: a log you cannot
-line up against somebody else's answers no question worth asking.
+standardises the format and the event targets, so that logs from different groups can be read
+side by side.
 
-The \admiralty{} additionally records, for the whole game: the seed, the parameters, the turn mode,
-and every submission it accepted with its round number. That record plus the seed reproduces the
-game exactly (see the \MD{} on determinism), which is what makes a finished game replayable and a
-disagreement settleable.
+The \admiralty{} also records the seed, the parameters, the turn mode, and every accepted
+submission with its round number. This record plus the seed reproduces the game exactly (see the
+\MD{} on determinism), making it replayable and disagreements settleable.
 
-Relayed messages are logged too. Their contents prove nothing --- they may be lies --- but their
-existence and their timing can at least be established afterwards.
+Relayed messages are logged too: their contents may be lies, but their existence and timing can
+be established afterwards.
 
 \newpage
 \section{What the \WG{} must settle}
