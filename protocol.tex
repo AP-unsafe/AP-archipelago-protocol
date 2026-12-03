@@ -670,6 +670,31 @@ pub enum Action {
 }
 \end{lstlisting}
 
+The \texttt{events} a \texttt{RoundResult} carries are:
+
+\begin{lstlisting}
+#[non_exhaustive]
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Event {
+    Fired { by: ShipId, target: ShipId },
+    Hit { target: ShipId, hull_left: u32 },
+    Missed { target: ShipId },
+    StruckRock { ship: ShipId },
+    /// `None`: sunk on a rock, so nobody inherits its Clues.
+    Sunk { ship: ShipId, by: Option<ShipId> },
+    Inherited { from: ShipId, clues: BTreeSet<Clue> },
+    Moored { island: IslandId },
+    Repaired { island: IslandId, hull: u32 },
+    Visitors { island: IslandId, visits: BTreeMap<ShipId, Vec<Round>> },
+    Answered { island: IslandId, answer: IslandResponse },
+    AllianceFormed { proposer: ShipId, accepter: ShipId },
+    /// Only from `BreakAlliance`: an alliance that ends because a Ship sank is not
+    /// announced, or everybody would learn of that sinking.
+    AllianceBroken { by: ShipId, with: ShipId },
+    Declared { ship: ShipId, cell: Cell },
+}
+\end{lstlisting}
+
 \subsection{The order of business}
 
 In Simultaneous mode, each round follows six steps carried out by the \admiralty{}:
