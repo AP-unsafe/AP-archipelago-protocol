@@ -811,6 +811,38 @@ For \texttt{Declared}, the correctly declaring Ship is the
 winner and the declared cell is included.
 
 \begin{lstlisting}
+// Rely on `thiserror' crate
+use thiserror::Error;
+
+#[non_exhaustive]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Generator error item
+pub enum GenErrItem {
+    Island,
+    Cliff,
+    Rock,
+    Treasure
+}
+
+#[non_exhaustive]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Error)]
+/// Generator error
+pub enum GenError {
+    /// Fails step 2
+    #[error("`archipelago_radius` <= `vision_range`.")]
+    VisionRangeTooHigh,
+    /// Fails steps 3-5 and 7
+    #[error("Cannot place `{item:?}`, the sea might be too crowded.")]
+    CantPlace{
+        item: GenErrItem 
+    },
+    /// Fails step 6
+    #[error("The water is not connected by clear water alone.")]
+    WaterNotConnected,
+    /// Fails step 9
+    #[error("The Clues do not narrow the sea down to a single cell.")]
+    Unsolvable,
+}
 
 pub struct Report {
     pub to: BTreeSet<ShipId>,
@@ -1102,9 +1134,7 @@ be established afterwards.
 \section{What the \WG{} must settle}
 \label{proto:todo}
 
-The \MD{} lists the decisions the \WG{} owes for the game's \emph{rules}. What follows is the same
-list for its \emph{messages}, and each item is open because it is a decision rather than an
-oversight:
+This section lists the choices the \WG{} must make for the game's rules and messages:
 
 \begin{enumerate}
     \item \textbf{The \texttt{Action} enumeration.} The \MD{} lists the actions and what they mean.
@@ -1150,12 +1180,14 @@ oversight:
       is full.
 \end{enumerate}
 
-One piece of advice on how to run this. The productive way to find the holes in a protocol is to
-try to abuse it. Take a message and ask what happens if it arrives twice, arrives late, arrives
-before \texttt{Welcome}, or arrives from somebody who should not be able to send it. Draw the
-states a \ship{} can be in --- sailing, moored, sunk --- and look for the transitions nobody has
-named. The problems worth finding are almost never in a single message; they are in two features
-that were each specified alone.
+The best way to find holes in a protocol is trying to abuse it.
+The problems that are worth to find are almost between two features that were specified alone.
+% One piece of advice on how to run this. The productive way to find the holes in a protocol is to
+% try to abuse it. Take a message and ask what happens if it arrives twice, arrives late, arrives
+% before \texttt{Welcome}, or arrives from somebody who should not be able to send it. Draw the
+% states a \ship{} can be in --- sailing, moored, sunk --- and look for the transitions nobody has
+% named. The problems worth finding are almost never in a single message; they are in two features
+% that were each specified alone.
 
 \newpage
 \section{WG choices}
