@@ -556,7 +556,7 @@ impl Clue {
         }
     }
 
-    pub fn weaken(self, map_radius: u32, times: u32) -> Result<Clue, String>;
+    pub fn weaken(self, map_radius: u32, times: u32) -> Result<Clue, WeakenError>;
 
     pub fn is_weaker_than(self, other: Clue) -> Result<bool, String>;
 }
