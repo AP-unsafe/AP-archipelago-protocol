@@ -528,6 +528,14 @@ pub enum Axis { Q, R, S }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum Bound { AtLeast(i32), AtMost(i32) }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeakenError {
+    CoordinateOverflow,
+    OutsideMap,
+    TimesTooLow,
+    SameCoordinates,
+}
+
 impl Clue {
     pub fn holds(self, cell: Cell) -> bool {
         match self {
@@ -547,6 +555,10 @@ impl Clue {
             Clue::Nearer { a, b } => cell.distance(a) < cell.distance(b),
         }
     }
+
+    pub fn weaken(self, map_radius: u32, times: u32) -> Result<Clue, String>;
+
+    pub fn is_weaker_than(self, other: Clue) -> Result<bool, String>;
 }
 \end{lstlisting}
 
@@ -556,6 +568,12 @@ The \texttt{Clue} enum provides \texttt{Within} and \texttt{Beyond} to bound a d
 Recursion is disallowed as it would add unnecessary allocation and evaluation overhead: there is no \texttt{Not(Box<Clue>)} because negation is already intrinsic to the flat variants (\texttt{Beyond} complements \texttt{Within}, and \texttt{Bound} is bidirectional).
 
 \textbf{\texttt{holds} requires only the cell:} it is a pure, total, and panic-free function comparing only integers without consulting the map (a \texttt{\&Map} parameter will be added by the \WG{} only if a topology-dependent variant like ``not adjacent to land'' is ever introduced).
+
+\textbf{\texttt{weaken} relaxes a \clue{} while preserving its variant:} intended mainly for \islands{}, it loosens the constraint using a map radius and scaling parameter, returning a \texttt{WeakenError} enum so the caller can adjust its parameters on failure.
+
+\textbf{\texttt{is\_weaker\_than} checks whether a \clue{} is strictly weaker than another:} intended for \ships{} tracking whether a new \clue{} from an \island{} is less informative than a previous one. It tests clues that that share the same variant and base, returning an error if they are incomparable.
+
+Both \texttt{weaken} and \texttt{is\_weaker\_than} are implemented by the clues contractors, for implementation details, refer to the \texttt{clues} crate.
 
 \textbf{\texttt{Nearer} names cells, not \islands{}:} \islands{} sit on cells that everybody knows, so \texttt{Cell} is strictly more general and saves a lookup.
 An \island{} can still announce the \clue{} as ``closer to the northern \island{} than to the southern one'', as that is mere presentation and the \island{}'s own business.
