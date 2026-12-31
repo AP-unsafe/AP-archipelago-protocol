@@ -527,16 +527,11 @@ pub enum Axis { Q, R, S }
 pub enum Bound { AtLeast(i32), AtMost(i32) }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DefaultClueError {
+pub enum WeakenError {
     CoordinateOverflow,
     OutsideMap,
     TimesTooLow,
     SameCoordinates,
-    DifferentKinds,
-    DifferentReferenceCells,
-    DifferentAxes,
-    DifferentBoundKinds,
-    DifferentDirections,
 }
 
 impl Clue {
@@ -559,9 +554,9 @@ impl Clue {
         }
     }
 
-    pub fn weaken(self, map_radius: u32, times: u32) -> Result<Clue, DefaultClueError>;
+    pub fn weaken(self, map_radius: u32, times: u32) -> Result<Clue, WeakenError>;
 
-    pub fn is_weaker_than(self, other: Clue) -> Result<bool, DefaultClueError>;
+    pub fn is_weaker_than(self, other: Clue) -> Result<bool, String>;
 }
 \end{lstlisting}
 
